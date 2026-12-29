@@ -1,21 +1,106 @@
 
-import streamlit as st
-import pandas as pd
-import joblib
+import warnings
 from pathlib import Path
 
-#Page Configuration: Dashboard setting
+import joblib
+import pandas as pd
+import streamlit as st
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.exceptions import InconsistentVersionWarning
+from sklearn.impute import SimpleImputer
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+NUMERIC_FEATURES = [
+    "Attendance",
+    "Study_hrs",
+    "Previous_marks",
+    "assignment_score",
+    "Sleep_hrs",
+    "Revision_hrs",
+    "Class_participation",
+]
+
+CATEGORICAL_FEATURES = [
+    "Internet_access",
+    "Extracurricular",
+    "Stress_level",
+]
+
+TARGET_COLUMN = "Final_marks_advanced"
+
+# Page Configuration: Dashboard setting
 st.set_page_config(
     page_title = "Student Performance AI",
     page_icon = "🎓",
     layout = "wide"
 )
 
-#Load trained model: save load model
+
+def train_model_from_csv(data_path: Path) -> Pipeline:
+    df = pd.read_csv(data_path)
+    X = df[NUMERIC_FEATURES + CATEGORICAL_FEATURES]
+    y = df[TARGET_COLUMN]
+
+    numeric_transformer = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("scaler", StandardScaler()),
+    ])
+
+    categorical_transformer = Pipeline([
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("encoder", OneHotEncoder(handle_unknown="ignore")),
+    ])
+
+    preprocessor = ColumnTransformer([
+        ("num", numeric_transformer, NUMERIC_FEATURES),
+        ("cat", categorical_transformer, CATEGORICAL_FEATURES),
+    ])
+
+    x_train, _, y_train, _ = train_test_split(
+        X, y, test_size=0.2, random_state=42
+    )
+
+    pipeline = Pipeline([
+        ("preprocessing", preprocessor),
+        ("model", RandomForestRegressor(random_state=42)),
+    ])
+    pipeline.fit(x_train, y_train)
+    return pipeline
+
+
+# Load trained model, or rebuild cleanly from CSV if sklearn versions differ
 @st.cache_resource
 def load_model():
-  model_path = Path(__file__).parent / "student_performance_model_v2.pkl"
-  return joblib.load(model_path)
+    app_dir = Path(__file__).parent
+    model_path = app_dir / "student_performance_model_v2.pkl"
+    data_path = app_dir / "advance_student_performance.csv"
+
+    if model_path.exists():
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", InconsistentVersionWarning)
+                return joblib.load(model_path)
+        except (
+            InconsistentVersionWarning,
+            TypeError,
+            ValueError,
+            AttributeError,
+            ModuleNotFoundError,
+            EOFError,
+        ):
+            pass
+
+    if data_path.exists():
+        return train_model_from_csv(data_path)
+
+    raise FileNotFoundError(
+        "Neither a compatible student_performance_model_v2.pkl nor "
+        "advance_student_performance.csv was found."
+    )
+
 
 model = load_model()
 
